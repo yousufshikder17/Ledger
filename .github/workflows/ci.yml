@@ -48,5 +48,5 @@ jobs:
       - name: Non-bypassability + DSR goldens must exist and pass
         run: |
           pytest -q tests/test_scored_result.py tests/test_sharpe_deflation.py \
-            --co -q | grep -q "test_result_cannot_be_constructed_without_a_scorecard"
+            --co | grep -q "test_result_cannot_be_constructed_without_a_scorecard"
           pytest -q tests/test_scored_result.py tests/test_sharpe_deflation.py
