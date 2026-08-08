@@ -1,0 +1,33 @@
+# Reference factor (spec §4.6 example): sector-neutral book-to-price.
+factor:
+  id: value_book_to_price
+  version: 0.2.0
+  family: value
+  description: >
+    Cross-sectional book-to-price, sector-neutralized. Research input,
+    not a return claim.
+  author: "ledger:reference"
+  baseline: null
+
+inputs:
+  - fundamental: fundamental.fact
+    concept: StockholdersEquity
+  - market: market.bar
+    field: close
+
+pit:
+  as_of_rule: knowledge_time
+  embargo: 1d
+  fundamentals_lag: report
+
+transform:
+  - op: ratio
+  - op: winsorize
+    limits: [0.01, 0.99]
+  - op: sector_neutralize
+  - op: cross_sectional_zscore
+
+evaluation:
+  rebalance: monthly
+  horizon: [21d, 63d]
+  metrics: [ic, rank_ic, turnover, decay, coverage]

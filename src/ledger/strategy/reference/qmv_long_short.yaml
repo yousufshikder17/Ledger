@@ -1,0 +1,17 @@
+# Reference strategy (spec §4.7): quality + momentum + value long/short.
+strategy:
+  id: qmv_long_short
+  version: 0.1.0
+  factors: [momentum_12_1, value_book_to_price, quality_gross_profitability]
+  combine: equal_weight_zscore
+  construction:
+    type: long_short_quantile
+    quantiles: 5
+    leverage: 1.0
+  universe: sp500_pit          # POINT-IN-TIME universe (survivorship-safe, §6.3)
+  rebalance: monthly
+  costs: default_us_equity     # CostModelAdapter ref (§6.4)
+  walk_forward:
+    train: 36m
+    test: 12m
+    step: 12m

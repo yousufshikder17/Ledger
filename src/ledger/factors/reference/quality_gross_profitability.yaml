@@ -1,0 +1,33 @@
+# Reference factor (spec §10 MVP item 6): gross profitability (Novy-Marx).
+factor:
+  id: quality_gross_profitability
+  version: 0.1.0
+  family: quality
+  description: >
+    Gross profits over total assets, sector-neutralized and z-scored.
+    As-reported, knowledge_time-gated fundamentals only.
+  author: "ledger:reference"
+  baseline: value_book_to_price
+
+inputs:
+  - fundamental: fundamental.fact
+    concept: GrossProfit
+  - fundamental: fundamental.fact
+    concept: Assets
+
+pit:
+  as_of_rule: knowledge_time
+  embargo: 1d
+  fundamentals_lag: report
+
+transform:
+  - op: ratio
+  - op: winsorize
+    limits: [0.01, 0.99]
+  - op: sector_neutralize
+  - op: cross_sectional_zscore
+
+evaluation:
+  rebalance: monthly
+  horizon: [21d, 63d]
+  metrics: [ic, rank_ic, turnover, decay, coverage]
