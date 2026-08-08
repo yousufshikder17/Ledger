@@ -1,0 +1,116 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ledger"
+version = "0.1.0.dev0"
+description = "Quantitative research workbench: point-in-time ingestion, bitemporal PIT store, declarative factors, bias-controlled walk-forward backtesting, and a mandatory validity scorecard with Deflated Sharpe (Bailey & López de Prado 2014). Honest negatives over flattering false positives."
+readme = "README.md"
+requires-python = ">=3.12"
+license-files = []
+authors = [{ name = "Ledger contributors" }]
+keywords = [
+  "quant-research",
+  "point-in-time",
+  "bitemporal",
+  "backtesting",
+  "factors",
+  "deflated-sharpe",
+  "research-hygiene",
+]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Financial and Insurance Industry",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Typing :: Typed",
+]
+dependencies = [
+  "duckdb>=1.0",
+  "pyarrow>=16",
+  "pandas>=2.2",
+  "pydantic>=2.7",
+  "pydantic-settings>=2.3",
+  "typer>=0.12",
+  "jinja2>=3.1",
+  "pyyaml>=6.0",
+  "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+# Provider SDKs stay out of core (spec §1: no provider API leaks past the
+# adapter boundary — core never imports these; only the adapter packages do).
+yahoo = ["yfinance>=0.2"]
+fred = ["fredapi>=0.5"]
+polars = ["polars>=1.0"]
+all = ["ledger[yahoo,fred,polars]"]
+
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "pytest-asyncio>=0.23",
+  "mypy>=1.10",
+  "ruff>=0.5",
+  "types-PyYAML",
+  "mkdocs-material>=9.5",
+]
+
+[project.scripts]
+ledger = "ledger.cli:main"
+
+# Adapter discovery (spec §3.1): any pip-installable package can ship an
+# adapter by registering in this group. All built-ins register here too —
+# they are plugins, not specials (spec §10 MVP item 10).
+[project.entry-points."ledger.adapters"]
+yahoo_finance = "ledger.adapters.yahoo_finance:YahooFinanceAdapter"
+fred = "ledger.adapters.fred:FredAdapter"
+universe_csv = "ledger.adapters.universe_csv:CsvUniverseAdapter"
+cost_default = "ledger.adapters.cost_default:DefaultCostModelAdapter"
+parquet_panel = "ledger.adapters.parquet_panel:ParquetPanelExporter"
+# Sibling-project bridge: reads a local Stratum signal store (DuckDB+Parquet).
+stratum = "ledger.adapters.stratum:StratumAdapter"
+
+# Factor library discovery (spec §5.2): factor packs register a module that
+# exposes FACTOR_DIR, a directory of declarative YAML factor definitions.
+[project.entry-points."ledger.factors"]
+ledger_reference = "ledger.factors.reference"
+
+# Strategy library discovery (spec §5.2): same pattern, STRATEGY_DIR.
+[project.entry-points."ledger.strategies"]
+ledger_reference = "ledger.strategy.reference"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ledger"]
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+  "README.md",
+  "pyproject.toml",
+  "src",
+  "tests",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/ledger/cli/__init__.py" = ["B008"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
