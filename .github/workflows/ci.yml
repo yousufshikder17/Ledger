@@ -1,0 +1,52 @@
+# CI hygiene-gate (spec §10 MVP item 11): a contribution fails if a bias
+# guard is bypassed, the scorecard is detachable, or the DSR math regresses
+# against golden values — those invariants are encoded as tests.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . --group dev
+      - name: Hygiene gate + unit tests
+        run: pytest -q
+      - name: Lint
+        run: ruff check src tests
+      - name: Types
+        run: mypy
+        continue-on-error: true  # strict mypy is aspirational during scaffold
+
+  scorecard-detachability-canary:
+    # Redundant on purpose: run ONLY the non-bypassability suite by name so a
+    # PR that deletes those tests is conspicuous in the checks list.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -e . --group dev
+      - name: Non-bypassability + DSR goldens must exist and pass
+        run: |
+          pytest -q tests/test_scored_result.py tests/test_sharpe_deflation.py \
+            --co -q | grep -q "test_result_cannot_be_constructed_without_a_scorecard"
+          pytest -q tests/test_scored_result.py tests/test_sharpe_deflation.py
