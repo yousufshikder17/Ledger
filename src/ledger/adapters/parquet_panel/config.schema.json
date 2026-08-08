@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ParquetPanelExporter config",
+  "type": "object",
+  "properties": {
+    "output_dir": { "type": "string" }
+  },
+  "additionalProperties": false
+}

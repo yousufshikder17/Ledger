@@ -1,0 +1,20 @@
+# StratumAdapter manifest (spec §3.1) — sibling-project signal-store bridge.
+[adapter]
+id             = "stratum"
+family         = "signal_store"
+version        = "0.1.0"
+schema_version = "1"
+isolation      = "inprocess"
+config_schema  = "config.schema.json"
+# Terms travel per-row: each Stratum observation carries its own license_tag,
+# which this adapter preserves verbatim (data-terms firewall, spec §9.3).
+license_tag    = "stratum-passthrough"
+frequency      = "as-stored"
+
+[pit]
+# Stratum rows carry real per-row historical knowledge stamps, validated by
+# Stratum's leakage guard at origin (future-knowledge, backfill now-stamp,
+# and vintage rules). Ledger's lookahead guard re-validates on ingest.
+knowledge_time_basis = "publication"
+supports_restatement = true
+publication_lag_p50_s = 0

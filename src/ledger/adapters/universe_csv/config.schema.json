@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CsvUniverseAdapter config",
+  "type": "object",
+  "properties": {
+    "membership_csv": {
+      "type": "string",
+      "description": "Path to constituent-history CSV: universe_id,security,added_date,removed_date,knowledge_date."
+    }
+  },
+  "required": ["membership_csv"],
+  "additionalProperties": false
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StratumAdapter config",
+  "type": "object",
+  "properties": {
+    "store_path": {
+      "type": "string",
+      "description": "Path to a Stratum DuckDB store file (opened read-only)."
+    },
+    "snapshot_dir": {
+      "type": "string",
+      "description": "Path to a materialized Stratum snapshot directory (Parquet partitions + manifest.json)."
+    },
+    "signal_types": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Optional filter: only read these Stratum signal types."
+    },
+    "expected_snapshot_id": {
+      "type": "string",
+      "description": "Optional content hash the snapshot must match (reproducibility pin; becomes BacktestManifest.stratum_snapshot_id)."
+    }
+  },
+  "oneOf": [
+    { "required": ["store_path"] },
+    { "required": ["snapshot_dir"] }
+  ],
+  "additionalProperties": false
+}
