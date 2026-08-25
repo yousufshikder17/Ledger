@@ -7,11 +7,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import typer
 
 from ledger.adapters.discovery import discover_adapters
+from ledger.run.ingest import load_ingest_config, run_ingest
 
 app = typer.Typer(
     name="ledger",
@@ -28,8 +30,21 @@ _NOT_IMPLEMENTED = (
 @app.command()
 def ingest(config: Path = typer.Option(..., help="research.toml run config")) -> None:
     """Pull configured sources into the PIT store (network-touching stage)."""
-    typer.echo(_NOT_IMPLEMENTED.format(item="1-5"))
-    raise typer.Exit(1)
+    try:
+        cfg = load_ingest_config(config)
+        results = asyncio.run(run_ingest(cfg))
+    except Exception as exc:  # CLI boundary: report, exit nonzero
+        typer.echo(f"ingest failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    total_written = total_skipped = 0
+    for result in results:
+        typer.echo(
+            f"{result.adapter} [{result.mode}] written={result.receipt.rows_written} "
+            f"skipped={result.receipt.rows_skipped}"
+        )
+        total_written += result.receipt.rows_written
+        total_skipped += result.receipt.rows_skipped
+    typer.echo(f"run {results[0].receipt.run_id}: {total_written} written, {total_skipped} skipped")
 
 
 @app.command()
