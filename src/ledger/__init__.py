@@ -12,8 +12,10 @@ from ledger.backtest import (
     BacktestEngine,
     BacktestManifest,
     BacktestResult,
+    PositionRecord,
     ScorecardMismatchError,
     ScoredResult,
+    TradeRecord,
 )
 from ledger.schema import (
     AsOf,
@@ -43,8 +45,10 @@ __all__ = [
     "KnowledgeTime",
     "Observation",
     "PointInTimeRecord",
+    "PositionRecord",
     "ScorecardMismatchError",
     "ScoredResult",
+    "TradeRecord",
     "TrialsLedger",
     "ValidityGate",
     "ValidityScorecard",

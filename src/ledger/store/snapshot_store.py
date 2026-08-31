@@ -38,6 +38,7 @@ class SnapshotStore(DataStore):
             raise StoreError(f"snapshot manifest not found: {manifest_path}")
         manifest = json.loads(manifest_path.read_text())
         self._content_hash: str | None = manifest.get("content_hash")
+        self._data_sources = tuple(str(value) for value in manifest.get("data_sources", ()))
         if not self._content_hash:
             raise StoreError(f"snapshot manifest at {manifest_path} has no content_hash")
         if expected_content_hash is not None and expected_content_hash != self._content_hash:
@@ -59,6 +60,10 @@ class SnapshotStore(DataStore):
         ``BacktestManifest.snapshot_hash``."""
         assert self._content_hash is not None
         return self._content_hash
+
+    @property
+    def data_sources(self) -> tuple[str, ...]:
+        return self._data_sources
 
     def as_snapshot_ref(self) -> SnapshotRef:
         return SnapshotRef(

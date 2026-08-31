@@ -232,12 +232,21 @@ class DuckDBDataStore(DataStore):
         row_count = conn.execute(
             "SELECT count(*) FROM observations WHERE knowledge_time_ns <= ?", [as_of.ns]
         ).fetchone()[0]
+        data_sources = [
+            row[0]
+            for row in conn.execute(
+                "SELECT DISTINCT adapter_id FROM observations "
+                "WHERE knowledge_time_ns <= ? ORDER BY adapter_id",
+                [as_of.ns],
+            ).fetchall()
+        ]
         content_hash = hashlib.sha256(parquet_path.read_bytes()).hexdigest()
         manifest = {
             "content_hash": content_hash,
             "as_of_ns": as_of.ns,
             "row_count": row_count,
             "schema": "ledger.observations.v1",
+            "data_sources": data_sources,
         }
         (target_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
         return SnapshotRef(content_hash=content_hash, as_of=as_of, path=target_dir)

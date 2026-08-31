@@ -33,6 +33,8 @@ class RunManager:
         strategy: StrategyDefinition,
         cost_model_id: str,
         seed: int,
+        portfolio_nav: float = 1_000_000.0,
+        cost_parameters: tuple[tuple[str, float], ...] = (),
         data_sources: tuple[str, ...] = (),
         stratum_snapshot_id: str | None = None,
     ) -> BacktestManifest:
@@ -48,6 +50,8 @@ class RunManager:
             cost_model_id=cost_model_id,
             seed=seed,
             code_version=CODE_VERSION,
+            portfolio_nav=portfolio_nav,
+            cost_parameters=cost_parameters,
             walk_forward=strategy.walk_forward,
             data_sources=data_sources,
             stratum_snapshot_id=stratum_snapshot_id,

@@ -7,8 +7,9 @@ import json
 import math
 import shutil
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import asdict
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,7 @@ import pyarrow as pa  # type: ignore[import-untyped]
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
 from ledger.backtest.manifest import BacktestManifest
-from ledger.backtest.result import BacktestResult, ScoredResult
+from ledger.backtest.result import BacktestResult, PositionRecord, ScoredResult, TradeRecord
 from ledger.report.renderer import render_markdown
 from ledger.strategy.definition import WalkForwardSpec
 from ledger.validity.multiple_testing import CorrectionMethod, CorrectionReport
@@ -34,15 +35,13 @@ from ledger.validity.walk_forward import ConsistencyGrade, WalkForwardConsistenc
 
 __all__ = ["load_result", "save_result"]
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 
 
 def save_result(
     result: ScoredResult,
     root: Path,
     *,
-    positions: Sequence[Mapping[str, Any]] = (),
-    trades: Sequence[Mapping[str, Any]] = (),
     attribution: Mapping[str, Any] | None = None,
 ) -> Path:
     """Write one run atomically as JSON metadata plus Parquet series."""
@@ -65,10 +64,16 @@ def save_result(
             ),
             work / "returns.parquet",
         )
-        if positions:
-            pq.write_table(pa.Table.from_pylist(list(positions)), work / "positions.parquet")
-        if trades:
-            pq.write_table(pa.Table.from_pylist(list(trades)), work / "trades.parquet")
+        if result.positions:
+            pq.write_table(
+                pa.Table.from_pylist([asdict(position) for position in result.positions]),
+                work / "positions.parquet",
+            )
+        if result.trades:
+            pq.write_table(
+                pa.Table.from_pylist([asdict(trade) for trade in result.trades]),
+                work / "trades.parquet",
+            )
         if attribution is not None:
             _write_json(work / "attribution.json", attribution)
         (work / "report.md").write_text(render_markdown(result), encoding="utf-8")
@@ -96,8 +101,9 @@ def save_result(
 def load_result(run_dir: Path) -> ScoredResult:
     """Load and hash-verify a persisted run, restoring its scored type."""
     result_data = _read_json(run_dir / "result.json")
-    if result_data.get("schema_version") != _SCHEMA_VERSION:
-        raise ValueError(f"unsupported result schema: {result_data.get('schema_version')!r}")
+    schema_version = result_data.get("schema_version")
+    if schema_version not in {1, _SCHEMA_VERSION}:
+        raise ValueError(f"unsupported result schema: {schema_version!r}")
     for name, expected in result_data.get("artifacts", {}).items():
         path = run_dir / name
         if not path.is_file() or _sha256(path) != expected:
@@ -108,17 +114,67 @@ def load_result(run_dir: Path) -> ScoredResult:
     returns = tuple(
         float(value) for value in pq.read_table(run_dir / "returns.parquet")["return"].to_pylist()
     )
+    positions = tuple(
+        PositionRecord(
+            rebalance_date=_date(row["rebalance_date"]),
+            security_id=str(row["security_id"]),
+            pretrade_weight=float(row["pretrade_weight"]),
+            target_weight=float(row["target_weight"]),
+        )
+        for row in (
+            _parquet_rows(run_dir / "positions.parquet")
+            if schema_version == _SCHEMA_VERSION
+            else []
+        )
+    )
+    trades = tuple(
+        TradeRecord(
+            rebalance_date=_date(row["rebalance_date"]),
+            trade_date=_date(row["trade_date"]),
+            security_id=str(row["security_id"]),
+            side=str(row["side"]),
+            weight_delta=float(row["weight_delta"]),
+            portfolio_nav=float(row["portfolio_nav"]),
+            notional=float(row["notional"]),
+            quantity=float(row["quantity"]),
+            price=float(row["price"]),
+            adv=float(row["adv"]),
+            participation_rate=float(row["participation_rate"]),
+            cost_bps=float(row["cost_bps"]),
+            cost_per_nav=float(row["cost_per_nav"]),
+        )
+        for row in (
+            _parquet_rows(run_dir / "trades.parquet") if schema_version == _SCHEMA_VERSION else []
+        )
+    )
     return BacktestResult(
         manifest=manifest,
         returns=returns,
         scorecard=_scorecard(result_data["scorecard"]),
+        positions=positions,
+        trades=trades,
     )
+
+
+def _parquet_rows(path: Path) -> list[dict[str, Any]]:
+    return pq.read_table(path).to_pylist() if path.is_file() else []
+
+
+def _date(value: Any) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value))
 
 
 def _manifest(data: dict[str, Any]) -> BacktestManifest:
     walk_forward = data.get("walk_forward")
     data["walk_forward"] = WalkForwardSpec(**walk_forward) if walk_forward else None
     data["data_sources"] = tuple(data.get("data_sources", ()))
+    data["cost_parameters"] = tuple(
+        (str(name), float(value)) for name, value in data.get("cost_parameters", ())
+    )
     return BacktestManifest(**data)
 
 

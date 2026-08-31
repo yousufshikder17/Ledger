@@ -17,7 +17,6 @@ import tempfile
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, time
 from pathlib import Path
-from typing import Any
 
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 import typer
@@ -89,10 +88,13 @@ def backtest(
     ),
     seed: int = typer.Option(42, help="Reproducibility seed"),
     half_spread_bps: float = typer.Option(5.0, help="Fallback half-spread in basis points"),
+    commission_bps: float = typer.Option(0.5, help="Commission in basis points"),
+    impact_k: float = typer.Option(0.1, help="Square-root market-impact coefficient"),
+    portfolio_nav: float = typer.Option(1_000_000.0, help="Starting portfolio value"),
 ) -> None:
     """Run a bias-controlled backtest; output is a ScoredResult, always."""
     try:
-        result, stored_positions = asyncio.run(
+        result = asyncio.run(
             _execute_backtest(
                 strategy_ref=strategy,
                 snapshot_path=snapshot,
@@ -105,9 +107,12 @@ def backtest(
                 trials_path=trials,
                 seed=seed,
                 half_spread_bps=half_spread_bps,
+                commission_bps=commission_bps,
+                impact_k=impact_k,
+                portfolio_nav=portfolio_nav,
             )
         )
-        run_dir = save_result(result, runs_dir, positions=stored_positions)
+        run_dir = save_result(result, runs_dir)
         typer.echo(f"run {result.manifest.run_id} -> {run_dir}")
     except Exception as exc:
         typer.echo(f"backtest failed: {exc}", err=True)
@@ -127,7 +132,10 @@ async def _execute_backtest(
     trials_path: Path,
     seed: int,
     half_spread_bps: float,
-) -> tuple[ScoredResult, list[dict[str, Any]]]:
+    commission_bps: float,
+    impact_k: float,
+    portfolio_nav: float,
+) -> ScoredResult:
     definition = load_strategy(_resolve_strategy(strategy_ref))
     if definition.rebalance != "monthly":
         raise ValueError(f"CLI currently supports monthly strategies, got {definition.rebalance!r}")
@@ -144,6 +152,13 @@ async def _execute_backtest(
         strategy=definition,
         cost_model_id=definition.costs,
         seed=seed,
+        portfolio_nav=portfolio_nav,
+        cost_parameters=(
+            ("commission_bps", commission_bps),
+            ("half_spread_bps", half_spread_bps),
+            ("impact_k", impact_k),
+        ),
+        data_sources=store.data_sources,
     )
     context = AdapterContext(
         adapter_id="ledger-backtest",
@@ -154,13 +169,16 @@ async def _execute_backtest(
     universe = CsvUniverseAdapter()
     costs = DefaultCostModelAdapter()
     await universe.configure({"membership_csv": str(universe_csv)}, context)
-    await costs.configure({}, context)
+    await costs.configure(
+        {"commission_bps": commission_bps, "impact_k": impact_k}, context
+    )
     engine = BacktestEngine(
         store=store,
         universe=universe,
         cost_model=costs,
         gate=ValidityGate(trials=TrialsLedger(trials_path), periods_per_year=12),
         half_spread_bps=half_spread_bps,
+        portfolio_nav=portfolio_nav,
     )
     try:
         if positions_path is None:
@@ -170,15 +188,14 @@ async def _execute_backtest(
                 rebalance_dates=dates,
                 factors=_load_factors(factor_dir),
             )
-            return result, []
-        position_map, position_rows = _load_positions(positions_path)
-        result = await engine.run(
+            return result
+        position_map = _load_positions(positions_path)
+        return await engine.run(
             strategy=definition,
             manifest=manifest,
             rebalance_dates=dates,
             precomputed_positions=position_map,
         )
-        return result, position_rows
     finally:
         store.close()
 
@@ -206,7 +223,7 @@ def _load_factors(override_dir: Path | None) -> dict[str, FactorDefinition]:
     return definitions
 
 
-def _load_positions(path: Path) -> tuple[dict[date, dict[str, float]], list[dict[str, Any]]]:
+def _load_positions(path: Path) -> dict[date, dict[str, float]]:
     if path.suffix.lower() == ".csv":
         with path.open(newline="", encoding="utf-8-sig") as handle:
             rows = list(csv.DictReader(handle))
@@ -219,7 +236,6 @@ def _load_positions(path: Path) -> tuple[dict[date, dict[str, float]], list[dict
         raise ValueError("positions require date, security_id, and weight columns")
 
     positions: dict[date, dict[str, float]] = {}
-    normalized: list[dict[str, Any]] = []
     for number, row in enumerate(rows, start=2):
         day = row["date"]
         if isinstance(day, datetime):
@@ -234,10 +250,7 @@ def _load_positions(path: Path) -> tuple[dict[date, dict[str, float]], list[dict
         if security_id in daily:
             raise ValueError(f"duplicate position for {security_id} on {day}")
         daily[security_id] = weight
-        normalized.append(
-            {"date": day.isoformat(), "security_id": security_id, "weight": weight}
-        )
-    return positions, normalized
+    return positions
 
 
 def _month_ends(start: date, end: date) -> list[date]:

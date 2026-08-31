@@ -70,6 +70,10 @@ def test_snapshot_content_hash_pin_mismatch_is_refused(snap):
         SnapshotStore(snap.path, expected_content_hash="pinned")
 
 
+def test_snapshot_exposes_bound_data_sources(snap):
+    assert SnapshotStore(snap.path).data_sources == ("fred",)
+
+
 def test_snapshot_write_is_refused(snap):
     store = SnapshotStore(snap.path)
     observation = make_observation("obs-new", datetime(2026, 6, 2, tzinfo=UTC), "alfred-3", 4.1)

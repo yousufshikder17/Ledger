@@ -32,10 +32,7 @@ def test_load_positions_accepts_csv_and_parquet(tmp_path, suffix):
     else:
         pq.write_table(pa.Table.from_pylist(rows), path)
 
-    positions, normalized = _load_positions(path)
-
-    assert positions == {date(2024, 1, 31): {"A": 0.5, "B": -0.5}}
-    assert normalized == rows
+    assert _load_positions(path) == {date(2024, 1, 31): {"A": 0.5, "B": -0.5}}
 
 
 def test_load_positions_rejects_duplicates(tmp_path):
