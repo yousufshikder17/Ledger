@@ -55,13 +55,20 @@ def test_reference_factors_load_and_declare_knowledge_time_selection():
         assert factor.family in ("momentum", "value", "quality")
 
 
-def test_reference_strategy_loads_with_walk_forward_default():
-    strategy = load_strategy(STRATEGY_DIR / "qmv_long_short.yaml")
-    assert strategy.id == "qmv_long_short"
-    assert strategy.universe == "sp500_pit"
+@pytest.mark.parametrize(
+    ("name", "universe"),
+    [
+        ("qmv_long_short", "sp500_pit"),
+        ("etf_momentum_long_short", "liquid_etf_demo"),
+    ],
+)
+def test_reference_strategies_load_with_walk_forward_default(name, universe):
+    strategy = load_strategy(STRATEGY_DIR / f"{name}.yaml")
+    assert strategy.id == name
+    assert strategy.universe == universe
     assert strategy.walk_forward is not None
     assert strategy.walk_forward.train_months == 36
     assert (
         strategy.content_hash()
-        == load_strategy(STRATEGY_DIR / "qmv_long_short.yaml").content_hash()
+        == load_strategy(STRATEGY_DIR / f"{name}.yaml").content_hash()
     )

@@ -7,9 +7,10 @@ The repository currently implements the observation schema, point-in-time
 store, lookahead guard, FRED and unadjusted Yahoo daily-bar ingestion with
 corporate actions, point-in-time CSV universes and entity mappings,
 declarative factors and strategies, a shared walk-forward simulator, portable
-JSON/Parquet run artifacts, Parquet panel export, return/factor attribution,
-and validity calculations including probabilistic and deflated Sharpe ratios,
-multiple-testing corrections, and walk-forward consistency.
+JSON/Parquet run artifacts with positions and trades, Parquet panel export,
+return/factor attribution, capacity estimates, and validity calculations
+including probabilistic and deflated Sharpe ratios, multiple-testing
+corrections, and walk-forward consistency.
 
 ## Implemented safeguards
 
@@ -47,18 +48,39 @@ YAML factor definitions are the default; precomputed CSV or Parquet positions
 with `date`, `security_id`, and `weight` columns are also accepted and are
 marked as externally computed on the validity scorecard.
 
-```bash
-ledger backtest \
-  --strategy qmv_long_short \
-  --snapshot artifacts/snapshots/<content-hash> \
-  --universe-csv data/sp500_membership.csv \
-  --start 2015-01-01 \
-  --end 2025-01-31
+## Runnable bars-only example
+
+The included ETF example exercises ingestion, snapshotting, backtesting, and
+reporting without requiring a fundamentals provider. It is a software
+demonstration over a fixed set of long-lived ETFs, not an investable claim or
+a reconstructed historical index.
+
+```powershell
+python -m pip install -e ".[yahoo]"
+ledger ingest --config examples/etf_momentum/research.toml
+ledger snapshot --store artifacts/demo/ledger.duckdb --as-of 2026-08-31 --target-dir artifacts/snapshots
+$snapshotHash = '<paste the hash printed by ledger snapshot>'
+ledger backtest `
+  --strategy etf_momentum_long_short `
+  --snapshot "artifacts/snapshots/$snapshotHash" `
+  --universe-csv examples/etf_momentum/universe.csv `
+  --start 2015-01-01 `
+  --end 2026-07-31
 ```
 
 Use `--positions positions.parquet` to run the same simulator with externally
 computed weights. Every successful run is stored under
-`artifacts/runs/<run-id>` with its mandatory scorecard and hashed artifacts.
+`artifacts/runs/<run-id>` with its mandatory scorecard and hashed returns,
+positions, and trades. Starting NAV, commission, spread, and impact parameters
+are recorded in the run manifest; use `ledger backtest --help` to override
+their conservative defaults.
+
+## Remaining data dependencies
+
+The three-factor `qmv_long_short` reference strategy still requires a genuine
+point-in-time fundamentals feed and historical constituent data including
+delisted names. Those datasets are intentionally not fabricated or bundled;
+provide them through adapters before treating QMV output as valid research.
 
 ## Optional Stratum integration
 

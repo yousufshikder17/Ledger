@@ -1,0 +1,19 @@
+# Runnable bars-only reference strategy. The fixed ETF universe is supplied
+# by examples/etf_momentum/universe.csv and deliberately avoids claiming to
+# reconstruct an index's historical constituents.
+strategy:
+  id: etf_momentum_long_short
+  version: 0.1.0
+  factors: [momentum_12_1]
+  combine: equal_weight_zscore
+  construction:
+    type: long_short_quantile
+    quantiles: 5
+    leverage: 1.0
+  universe: liquid_etf_demo
+  rebalance: monthly
+  costs: default_us_equity
+  walk_forward:
+    train: 36m
+    test: 12m
+    step: 12m
