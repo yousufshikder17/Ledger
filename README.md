@@ -4,12 +4,12 @@ Ledger is a pre-alpha quantitative research workbench focused on point-in-time
 data handling and explicit validity reporting.
 
 The repository currently implements the observation schema, point-in-time
-store, lookahead guard, FRED and unadjusted Yahoo daily-bar ingestion,
-point-in-time CSV universes and entity mappings, declarative factors and
-strategies, Parquet panel export, return/factor attribution, and validity
-calculations including probabilistic and deflated Sharpe ratios,
-multiple-testing corrections, and walk-forward consistency. The simulation
-loop and its dependent CLI commands remain incomplete.
+store, lookahead guard, FRED and unadjusted Yahoo daily-bar ingestion with
+corporate actions, point-in-time CSV universes and entity mappings,
+declarative factors and strategies, a shared walk-forward simulator, portable
+JSON/Parquet run artifacts, Parquet panel export, return/factor attribution,
+and validity calculations including probabilistic and deflated Sharpe ratios,
+multiple-testing corrections, and walk-forward consistency.
 
 ## Implemented safeguards
 
@@ -40,10 +40,25 @@ pytest
 This project is not currently published to PyPI. The distribution name is
 provisional; install it from the checked-out repository as shown above.
 
-The `ledger` CLI can list adapters, ingest configured sources, and materialize
-content-addressed snapshots. Backtest, score, attribution, and report commands
-remain unavailable until the simulation and result-persistence contracts are
-completed.
+The `ledger` CLI can list adapters, ingest configured sources, materialize
+content-addressed snapshots, execute monthly backtests, and render stored
+scorecards, attribution, and reports. Backtests read immutable snapshots only.
+YAML factor definitions are the default; precomputed CSV or Parquet positions
+with `date`, `security_id`, and `weight` columns are also accepted and are
+marked as externally computed on the validity scorecard.
+
+```bash
+ledger backtest \
+  --strategy qmv_long_short \
+  --snapshot artifacts/snapshots/<content-hash> \
+  --universe-csv data/sp500_membership.csv \
+  --start 2015-01-01 \
+  --end 2025-01-31
+```
+
+Use `--positions positions.parquet` to run the same simulator with externally
+computed weights. Every successful run is stored under
+`artifacts/runs/<run-id>` with its mandatory scorecard and hashed artifacts.
 
 ## Optional Stratum integration
 

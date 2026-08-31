@@ -8,29 +8,46 @@
 from __future__ import annotations
 
 import asyncio
+import calendar
+import csv
+import json
+import logging
 import shutil
 import tempfile
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, time
 from pathlib import Path
+from typing import Any
 
+import pyarrow.parquet as pq  # type: ignore[import-untyped]
 import typer
 
+from ledger.adapters.context import AdapterContext
+from ledger.adapters.cost_default import DefaultCostModelAdapter
 from ledger.adapters.discovery import discover_adapters
+from ledger.adapters.universe_csv import CsvUniverseAdapter
+from ledger.attribution.risk import attribute_risk
+from ledger.backtest.engine import BacktestEngine
+from ledger.backtest.result import ScoredResult
+from ledger.factors.definition import FactorDefinition, load_factor
+from ledger.factors.reference import FACTOR_DIR
+from ledger.report.renderer import render_markdown
 from ledger.run.ingest import load_ingest_config, run_ingest
+from ledger.run.manager import RunManager
+from ledger.run.results import load_result, save_result
 from ledger.schema.times import AsOf
 from ledger.store.duckdb_store import DuckDBDataStore
+from ledger.store.snapshot_store import SnapshotStore
+from ledger.strategy.definition import load_strategy
+from ledger.strategy.reference import STRATEGY_DIR
+from ledger.validity.gate import ValidityGate
+from ledger.validity.trials import TrialsLedger
 
 app = typer.Typer(
     name="ledger",
     help="Quantitative research workbench with enforced research hygiene.",
     no_args_is_help=True,
 )
-
-_NOT_IMPLEMENTED = (
-    "not implemented yet (MVP item {item}) — the scaffold wires the pipeline; "
-    "see the public README for current implementation status"
-)
-
 
 @app.command()
 def ingest(config: Path = typer.Option(..., help="research.toml run config")) -> None:
@@ -55,34 +72,244 @@ def ingest(config: Path = typer.Option(..., help="research.toml run config")) ->
 @app.command()
 def backtest(
     strategy: str = typer.Option(..., help="strategy id or YAML path"),
+    snapshot: Path = typer.Option(..., help="Immutable Ledger snapshot directory"),
+    universe_csv: Path = typer.Option(..., help="Point-in-time universe membership CSV"),
+    start: str = typer.Option(..., help="First rebalance month (YYYY-MM-DD)"),
+    end: str = typer.Option(..., help="Final valuation month (YYYY-MM-DD)"),
+    factor_dir: Path | None = typer.Option(None, help="Optional factor YAML override directory"),
+    positions: Path | None = typer.Option(
+        None, help="Optional CSV/Parquet positions: date, security_id, weight"
+    ),
     walk_forward: bool = typer.Option(
         True, help="walk-forward mode (default; disabling stamps IN-SAMPLE ONLY)"
     ),
+    runs_dir: Path = typer.Option(Path("artifacts/runs"), help="Stored runs directory"),
+    trials: Path = typer.Option(
+        Path("artifacts/trials.jsonl"), help="Persistent research trials ledger"
+    ),
+    seed: int = typer.Option(42, help="Reproducibility seed"),
+    half_spread_bps: float = typer.Option(5.0, help="Fallback half-spread in basis points"),
 ) -> None:
     """Run a bias-controlled backtest; output is a ScoredResult, always."""
-    typer.echo(_NOT_IMPLEMENTED.format(item="7-8"))
-    raise typer.Exit(1)
+    try:
+        result, stored_positions = asyncio.run(
+            _execute_backtest(
+                strategy_ref=strategy,
+                snapshot_path=snapshot,
+                universe_csv=universe_csv,
+                start=_parse_date(start, "--start"),
+                end=_parse_date(end, "--end"),
+                factor_dir=factor_dir,
+                positions_path=positions,
+                walk_forward=walk_forward,
+                trials_path=trials,
+                seed=seed,
+                half_spread_bps=half_spread_bps,
+            )
+        )
+        run_dir = save_result(result, runs_dir, positions=stored_positions)
+        typer.echo(f"run {result.manifest.run_id} -> {run_dir}")
+    except Exception as exc:
+        typer.echo(f"backtest failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+async def _execute_backtest(
+    *,
+    strategy_ref: str,
+    snapshot_path: Path,
+    universe_csv: Path,
+    start: date,
+    end: date,
+    factor_dir: Path | None,
+    positions_path: Path | None,
+    walk_forward: bool,
+    trials_path: Path,
+    seed: int,
+    half_spread_bps: float,
+) -> tuple[ScoredResult, list[dict[str, Any]]]:
+    definition = load_strategy(_resolve_strategy(strategy_ref))
+    if definition.rebalance != "monthly":
+        raise ValueError(f"CLI currently supports monthly strategies, got {definition.rebalance!r}")
+    if definition.costs not in {"default_us_equity", "cost_default"}:
+        raise ValueError(f"CLI has no configured cost adapter for {definition.costs!r}")
+    if not walk_forward:
+        definition = replace(definition, walk_forward=None)
+
+    dates = _month_ends(start, end)
+    store = SnapshotStore(snapshot_path)
+    manager = RunManager()
+    manifest = manager.manifest_for(
+        snapshot=store.as_snapshot_ref(),
+        strategy=definition,
+        cost_model_id=definition.costs,
+        seed=seed,
+    )
+    context = AdapterContext(
+        adapter_id="ledger-backtest",
+        run_id=manifest.run_id,
+        data_dir=snapshot_path,
+        logger=logging.getLogger("ledger.backtest"),
+    )
+    universe = CsvUniverseAdapter()
+    costs = DefaultCostModelAdapter()
+    await universe.configure({"membership_csv": str(universe_csv)}, context)
+    await costs.configure({}, context)
+    engine = BacktestEngine(
+        store=store,
+        universe=universe,
+        cost_model=costs,
+        gate=ValidityGate(trials=TrialsLedger(trials_path), periods_per_year=12),
+        half_spread_bps=half_spread_bps,
+    )
+    try:
+        if positions_path is None:
+            result = await engine.run(
+                strategy=definition,
+                manifest=manifest,
+                rebalance_dates=dates,
+                factors=_load_factors(factor_dir),
+            )
+            return result, []
+        position_map, position_rows = _load_positions(positions_path)
+        result = await engine.run(
+            strategy=definition,
+            manifest=manifest,
+            rebalance_dates=dates,
+            precomputed_positions=position_map,
+        )
+        return result, position_rows
+    finally:
+        store.close()
+
+
+def _resolve_strategy(reference: str) -> Path:
+    path = Path(reference)
+    if path.is_file():
+        return path
+    built_in = STRATEGY_DIR / f"{reference}.yaml"
+    if built_in.is_file():
+        return built_in
+    raise ValueError(f"strategy is neither a YAML path nor a built-in id: {reference!r}")
+
+
+def _load_factors(override_dir: Path | None) -> dict[str, FactorDefinition]:
+    definitions: dict[str, FactorDefinition] = {}
+    for directory in (FACTOR_DIR, override_dir):
+        if directory is None:
+            continue
+        if not directory.is_dir():
+            raise ValueError(f"factor directory does not exist: {directory}")
+        for path in sorted(directory.glob("*.yaml")):
+            factor = load_factor(path)
+            definitions[factor.id] = factor
+    return definitions
+
+
+def _load_positions(path: Path) -> tuple[dict[date, dict[str, float]], list[dict[str, Any]]]:
+    if path.suffix.lower() == ".csv":
+        with path.open(newline="", encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+    elif path.suffix.lower() in {".parquet", ".pq"}:
+        rows = pq.read_table(path).to_pylist()
+    else:
+        raise ValueError("positions must be CSV or Parquet")
+    required = {"date", "security_id", "weight"}
+    if not rows or not required <= set(rows[0]):
+        raise ValueError("positions require date, security_id, and weight columns")
+
+    positions: dict[date, dict[str, float]] = {}
+    normalized: list[dict[str, Any]] = []
+    for number, row in enumerate(rows, start=2):
+        day = row["date"]
+        if isinstance(day, datetime):
+            day = day.date()
+        elif not isinstance(day, date):
+            day = date.fromisoformat(str(day))
+        security_id = str(row["security_id"]).strip()
+        weight = float(row["weight"])
+        if not security_id:
+            raise ValueError(f"positions row {number} has a blank security_id")
+        daily = positions.setdefault(day, {})
+        if security_id in daily:
+            raise ValueError(f"duplicate position for {security_id} on {day}")
+        daily[security_id] = weight
+        normalized.append(
+            {"date": day.isoformat(), "security_id": security_id, "weight": weight}
+        )
+    return positions, normalized
+
+
+def _month_ends(start: date, end: date) -> list[date]:
+    if start >= end:
+        raise ValueError("--start must precede --end")
+    current = date(start.year, start.month, calendar.monthrange(start.year, start.month)[1])
+    dates: list[date] = []
+    while current <= end:
+        dates.append(current)
+        year, month = current.year + (current.month == 12), current.month % 12 + 1
+        current = date(year, month, calendar.monthrange(year, month)[1])
+    return dates
+
+
+def _parse_date(value: str, option: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"invalid {option} {value!r}: expected YYYY-MM-DD") from exc
 
 
 @app.command()
-def score(run_id: str = typer.Argument(...)) -> None:
+def score(
+    run_id: str = typer.Argument(...),
+    runs_dir: Path = typer.Option(Path("artifacts/runs"), help="Stored runs directory"),
+) -> None:
     """Re-render the validity scorecard for a stored run."""
-    typer.echo(_NOT_IMPLEMENTED.format(item="8"))
-    raise typer.Exit(1)
+    try:
+        typer.echo(render_markdown(load_result(runs_dir / run_id)))
+    except Exception as exc:
+        typer.echo(f"score failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
 
 @app.command()
-def attribute(run_id: str = typer.Argument(...)) -> None:
-    """Factor decomposition + risk attribution for a stored run."""
-    typer.echo(_NOT_IMPLEMENTED.format(item="9"))
-    raise typer.Exit(1)
+def attribute(
+    run_id: str = typer.Argument(...),
+    runs_dir: Path = typer.Option(Path("artifacts/runs"), help="Stored runs directory"),
+    output: Path | None = typer.Option(None, help="Optional JSON output path"),
+) -> None:
+    """Basic return-risk attribution for a stored run."""
+    try:
+        text = json.dumps(asdict(attribute_risk(load_result(runs_dir / run_id))), indent=2)
+        if output is None:
+            typer.echo(text)
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(text + "\n", encoding="utf-8")
+            typer.echo(f"attribution -> {output}")
+    except Exception as exc:
+        typer.echo(f"attribute failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
 
 @app.command()
-def report(run_id: str = typer.Argument(...)) -> None:
+def report(
+    run_id: str = typer.Argument(...),
+    runs_dir: Path = typer.Option(Path("artifacts/runs"), help="Stored runs directory"),
+    output: Path | None = typer.Option(None, help="Optional Markdown output path"),
+) -> None:
     """Render the full report (scorecard section is not optional)."""
-    typer.echo(_NOT_IMPLEMENTED.format(item="9"))
-    raise typer.Exit(1)
+    try:
+        text = render_markdown(load_result(runs_dir / run_id))
+        if output is None:
+            typer.echo(text)
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(text, encoding="utf-8")
+            typer.echo(f"report -> {output}")
+    except Exception as exc:
+        typer.echo(f"report failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
 
 @app.command("snapshot")
