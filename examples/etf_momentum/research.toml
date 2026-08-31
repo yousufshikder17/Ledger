@@ -5,7 +5,7 @@ store_path = "artifacts/demo/ledger.duckdb"
 name = "yahoo_finance"
 mode = "backfill"
 window_start = 2013-01-01T00:00:00Z
-window_end = 2026-09-01T00:00:00Z
+window_end = 2026-08-31T00:00:00Z
 
 [ingest.adapters.config]
 tickers = ["SPY", "QQQ", "IWM", "EFA", "EEM"]

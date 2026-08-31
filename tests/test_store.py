@@ -62,6 +62,16 @@ FIRST = make_observation("obs-v1", datetime(2026, 4, 3, tzinfo=UTC), "alfred-1",
 REVISED = make_observation("obs-v2", datetime(2026, 5, 8, tzinfo=UTC), "alfred-2", 4.0)
 
 
+def test_store_creates_parent_directory(tmp_path):
+    path = tmp_path / "nested" / "ledger.duckdb"
+    database = DuckDBDataStore(path)
+    try:
+        database.write([], run_id="run-empty")
+    finally:
+        database.close()
+    assert path.is_file()
+
+
 def test_vintage_correct_as_of_reads(store):
     store.write(validated(FIRST, REVISED), run_id="run-1")
 

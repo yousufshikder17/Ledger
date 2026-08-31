@@ -123,6 +123,7 @@ class DuckDBDataStore(DataStore):
         if self._conn is None:
             import duckdb
 
+            self._path.parent.mkdir(parents=True, exist_ok=True)
             self._conn = duckdb.connect(str(self._path))
             self._conn.execute(OBSERVATIONS_DDL)
         return self._conn
