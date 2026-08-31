@@ -7,6 +7,11 @@
       "type": "array",
       "items": { "type": "string" },
       "minItems": 1
+    },
+    "poll_lookback_days": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 7
     }
   },
   "required": ["tickers"],

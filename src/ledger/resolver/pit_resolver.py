@@ -11,13 +11,22 @@ never hardcoded.
 
 from __future__ import annotations
 
+import csv
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 
 from ledger.schema.times import AsOf, KnowledgeTime
 
-__all__ = ["EntityResolver", "MappingEntry", "Resolution", "StaticTableResolver"]
+__all__ = [
+    "EntityResolver",
+    "MappingEntry",
+    "Resolution",
+    "StaticTableResolver",
+    "load_mapping_csv",
+]
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -81,3 +90,55 @@ class StaticTableResolver(EntityResolver):
             ),
             key=lambda r: -r.confidence,
         )
+
+
+def load_mapping_csv(path: Path) -> list[MappingEntry]:
+    """Load a versioned bitemporal identity table from CSV."""
+    required = {
+        "native_key",
+        "kind",
+        "security_id",
+        "valid_from",
+        "valid_to",
+        "knowledge_time",
+    }
+    with path.open(newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        missing = required - set(reader.fieldnames or ())
+        if missing:
+            raise ValueError(f"resolver CSV missing columns: {sorted(missing)}")
+        entries: list[MappingEntry] = []
+        for line, raw in enumerate(reader, start=2):
+            try:
+                valid_from = _iso_datetime(raw["valid_from"])
+                valid_to_text = raw["valid_to"].strip()
+                valid_to = _iso_datetime(valid_to_text) if valid_to_text else None
+                entry = MappingEntry(
+                    native_key=raw["native_key"].strip(),
+                    kind=raw["kind"].strip(),
+                    security_id=raw["security_id"].strip(),
+                    valid_from_ns=AsOf.at(valid_from).ns,
+                    valid_to_ns=AsOf.at(valid_to).ns if valid_to else None,
+                    knowledge_time=KnowledgeTime.at(_iso_datetime(raw["knowledge_time"])),
+                    confidence=float(raw.get("confidence") or 1.0),
+                )
+            except (KeyError, ValueError) as exc:
+                raise ValueError(f"invalid resolver row {line}: {exc}") from exc
+            if not entry.native_key or not entry.kind or not entry.security_id:
+                raise ValueError(f"invalid resolver row {line}: blank identity field")
+            if not 0.0 < entry.confidence <= 1.0:
+                raise ValueError(f"invalid resolver row {line}: confidence must be in (0, 1]")
+            if entry.valid_to_ns is not None and entry.valid_to_ns <= entry.valid_from_ns:
+                raise ValueError(f"invalid resolver row {line}: valid_to must follow valid_from")
+            entries.append(entry)
+    return entries
+
+
+def _iso_datetime(text: str) -> datetime:
+    value = text.strip()
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        if "T" in value or " " in value:
+            raise ValueError(f"timestamp must include a timezone: {text!r}")
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
