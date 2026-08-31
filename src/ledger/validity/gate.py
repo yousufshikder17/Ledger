@@ -39,7 +39,7 @@ from ledger.validity.walk_forward import FoldResult, consistency
 
 if TYPE_CHECKING:
     from ledger.backtest.manifest import BacktestManifest
-    from ledger.backtest.result import ScoredResult
+    from ledger.backtest.result import PositionRecord, ScoredResult, TradeRecord
 
 __all__ = ["ValidityGate"]
 
@@ -61,6 +61,8 @@ class ValidityGate:
         *,
         manifest: BacktestManifest,
         returns: Sequence[float],
+        positions: Sequence[PositionRecord] = (),
+        trades: Sequence[TradeRecord] = (),
         folds: Sequence[FoldResult] = (),
         gross_return: float,
         turnover: float,
@@ -129,6 +131,7 @@ class ValidityGate:
             sample=SampleSummary(
                 n_returns=moments.n,
                 n_folds=walk_forward.n_folds,
+                n_trades=len(trades),
                 periods_per_year=self._periods_per_year,
             ),
             deflation=deflation,
@@ -153,10 +156,16 @@ class ValidityGate:
                 stratum_snapshot_id=manifest.stratum_snapshot_id,
             ),
             corrections=corrections,
-            result_hash=compute_result_hash(manifest, returns_t),
+            result_hash=compute_result_hash(manifest, returns_t, positions, trades),
             verdict=self._verdict(deflation.dsr, walk_forward, in_sample_only),
         )
-        return BacktestResult(manifest=manifest, returns=returns_t, scorecard=scorecard)
+        return BacktestResult(
+            manifest=manifest,
+            returns=returns_t,
+            scorecard=scorecard,
+            positions=tuple(positions),
+            trades=tuple(trades),
+        )
 
     @staticmethod
     def _verdict(dsr: float, walk_forward, in_sample_only: bool) -> str:  # type: ignore[no-untyped-def]

@@ -25,7 +25,9 @@ def render_markdown(result: ScoredResult) -> str:
             "no result renders without its scorecard (spec §7.4)"
         )
     card = result.scorecard
-    if card.result_hash != compute_result_hash(result.manifest, result.returns):
+    if card.result_hash != compute_result_hash(
+        result.manifest, result.returns, result.positions, result.trades
+    ):
         raise TypeError("stale scorecard: hash mismatch vs result (spec §7.4)")
 
     d = card.deflation
@@ -44,7 +46,8 @@ def render_markdown(result: ScoredResult) -> str:
         "",
         "| Field | Value |",
         "|---|---|",
-        f"| Sample size | {card.sample.n_returns} returns, {card.sample.n_folds} folds |",
+        f"| Sample size | {card.sample.n_returns} returns, {card.sample.n_folds} folds, "
+        f"{card.sample.n_trades or 0} trades |",
         f"| Hypotheses tested (N) | {d.n_trials} (auto-counted trials ledger) |",
         f"| Observed Sharpe (annualized, {t.label}) | {card.annualized_observed_sharpe:.2f} |",
         f"| PSR (vs SR*=0) | {d.psr:.1%} |",

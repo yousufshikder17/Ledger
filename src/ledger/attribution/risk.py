@@ -26,10 +26,12 @@ class RiskAttribution:
     var_95: float
     cvar_95: float
     capacity_notional: float | None = None
+    max_position_weight: float | None = None
+    max_trade_participation: float | None = None
 
 
 def attribute_risk(result: ScoredResult) -> RiskAttribution:
-    """Return-series risk metrics; holdings-only metrics remain unavailable."""
+    """Return, concentration, and ten-percent-ADV capacity metrics."""
     returns = list(result.returns)
     if not returns or any(not math.isfinite(value) for value in returns):
         raise ValueError("risk attribution requires finite returns")
@@ -55,11 +57,29 @@ def attribute_risk(result: ScoredResult) -> RiskAttribution:
     ordered = sorted(returns)
     tail_count = max(1, math.ceil(len(ordered) * 0.05))
     tail = ordered[:tail_count]
+    participations = [
+        trade.participation_rate for trade in result.trades if trade.participation_rate
+    ]
+    capacity = (
+        min(
+            trade.portfolio_nav * 0.10 / trade.participation_rate
+            for trade in result.trades
+            if trade.participation_rate
+        )
+        if participations
+        else None
+    )
     return RiskAttribution(
         volatility_contributions={"strategy": volatility},
         drawdown_max=drawdown_max,
         time_under_water_days=longest_underwater,
         var_95=max(0.0, -tail[-1]),
         cvar_95=max(0.0, -sum(tail) / len(tail)),
-        capacity_notional=None,
+        capacity_notional=capacity,
+        max_position_weight=(
+            max(abs(position.target_weight) for position in result.positions)
+            if result.positions
+            else None
+        ),
+        max_trade_participation=max(participations) if participations else None,
     )

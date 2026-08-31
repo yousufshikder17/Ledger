@@ -6,11 +6,17 @@ someone has made the scorecard detachable.
 
 import random
 from dataclasses import FrozenInstanceError
+from datetime import date
 
 import pytest
 
 from ledger.backtest.manifest import BacktestManifest
-from ledger.backtest.result import BacktestResult, ScorecardMismatchError, ScoredResult
+from ledger.backtest.result import (
+    BacktestResult,
+    PositionRecord,
+    ScorecardMismatchError,
+    ScoredResult,
+)
 from ledger.report.renderer import render_markdown
 from ledger.validity.gate import ValidityGate
 from ledger.validity.trials import TrialsLedger
@@ -75,6 +81,29 @@ def test_a_scorecard_for_a_different_result_is_refused():
         BacktestResult(
             manifest=scored.manifest,
             returns=(*scored.returns, 0.05),  # doctored returns
+            scorecard=scored.scorecard,
+        )
+
+
+def test_scorecard_is_bound_to_positions_too():
+    position = PositionRecord(
+        rebalance_date=date(2024, 1, 31),
+        security_id="A",
+        pretrade_weight=0.0,
+        target_weight=0.5,
+    )
+    scored = score(positions=[position])
+    doctored = PositionRecord(
+        rebalance_date=position.rebalance_date,
+        security_id=position.security_id,
+        pretrade_weight=position.pretrade_weight,
+        target_weight=0.75,
+    )
+    with pytest.raises(ScorecardMismatchError, match="stale"):
+        BacktestResult(
+            manifest=scored.manifest,
+            returns=scored.returns,
+            positions=(doctored,),
             scorecard=scored.scorecard,
         )
 

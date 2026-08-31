@@ -1,15 +1,17 @@
 import random
+from datetime import date
 
 import pytest
 
 from ledger.attribution.decomposition import decompose
 from ledger.attribution.risk import attribute_risk
 from ledger.backtest.manifest import BacktestManifest
+from ledger.backtest.result import PositionRecord, TradeRecord
 from ledger.validity.gate import ValidityGate
 from ledger.validity.trials import TrialsLedger
 
 
-def scored(returns):
+def scored(returns, *, positions=(), trades=()):
     manifest = BacktestManifest(
         run_id="run-attribution",
         snapshot_hash="snapshot",
@@ -23,6 +25,8 @@ def scored(returns):
     return ValidityGate(trials=TrialsLedger()).score(
         manifest=manifest,
         returns=returns,
+        positions=positions,
+        trades=trades,
         gross_return=0.1,
         turnover=1.0,
         costs_enabled=True,
@@ -63,3 +67,33 @@ def test_risk_attribution_reports_drawdown_and_tail_loss():
     assert risk.cvar_95 == pytest.approx(0.10)
     assert risk.volatility_contributions["strategy"] > 0.0
     assert risk.capacity_notional is None
+
+
+def test_risk_attribution_reports_concentration_and_capacity():
+    position = PositionRecord(
+        rebalance_date=date(2024, 1, 31),
+        security_id="A",
+        pretrade_weight=0.0,
+        target_weight=0.5,
+    )
+    trade = TradeRecord(
+        rebalance_date=date(2024, 1, 31),
+        trade_date=date(2024, 2, 1),
+        security_id="A",
+        side="buy",
+        weight_delta=0.5,
+        portfolio_nav=1_000_000.0,
+        notional=500_000.0,
+        quantity=5_000.0,
+        price=100.0,
+        adv=1_000_000.0,
+        participation_rate=0.005,
+        cost_bps=5.5,
+        cost_per_nav=0.000275,
+    )
+    risk = attribute_risk(
+        scored([0.01, -0.01, 0.005, -0.005], positions=[position], trades=[trade])
+    )
+    assert risk.max_position_weight == 0.5
+    assert risk.max_trade_participation == 0.005
+    assert risk.capacity_notional == 20_000_000.0

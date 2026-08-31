@@ -36,7 +36,7 @@ from ledger.adapters.base import (
     UniverseSpec,
 )
 from ledger.backtest.manifest import BacktestManifest
-from ledger.backtest.result import ScoredResult
+from ledger.backtest.result import PositionRecord, ScoredResult, TradeRecord
 from ledger.factors.definition import FactorDefinition
 from ledger.factors.engine import FactorEngine
 from ledger.schema.observation import Observation
@@ -111,6 +111,7 @@ class BacktestEngine:
         cost_model: CostModelAdapter,
         gate: ValidityGate,
         half_spread_bps: float = 5.0,
+        portfolio_nav: float = 1_000_000.0,
     ) -> None:
         self._store = store
         self._universe = universe
@@ -118,7 +119,10 @@ class BacktestEngine:
         self._gate = gate
         if half_spread_bps < 0.0:
             raise ValueError("half_spread_bps must be non-negative")
+        if not math.isfinite(portfolio_nav) or portfolio_nav <= 0.0:
+            raise ValueError("portfolio_nav must be finite and positive")
         self._half_spread_bps = half_spread_bps
+        self._portfolio_nav = portfolio_nav
 
     async def run(
         self,
@@ -142,12 +146,20 @@ class BacktestEngine:
         if len(dates) < 5 or dates != sorted(set(dates)):
             raise ValueError("rebalance_dates must contain at least five unique sorted dates")
         self._validate_manifest(strategy, manifest)
+        if manifest.portfolio_nav != self._portfolio_nav:
+            raise ValueError("manifest portfolio_nav does not match engine portfolio_nav")
+        cost_parameters = dict(manifest.cost_parameters)
+        if cost_parameters.get("half_spread_bps", self._half_spread_bps) != self._half_spread_bps:
+            raise ValueError("manifest half_spread_bps does not match engine")
 
         factor_engine = FactorEngine(store=self._store)
-        previous: dict[str, float] = {}
+        carried: dict[str, float] = {}
         gross_returns: list[float] = []
         net_returns: list[float] = []
+        positions: list[PositionRecord] = []
+        trades: list[TradeRecord] = []
         total_turnover = 0.0
+        portfolio_nav = self._portfolio_nav
 
         for start, end in pairwise(dates):
             members = set(
@@ -173,9 +185,18 @@ class BacktestEngine:
                 targets = self._validate_targets(raw, strategy=strategy, members=members)
 
             deltas = {
-                sid: targets.get(sid, 0.0) - previous.get(sid, 0.0)
-                for sid in set(targets) | set(previous)
+                sid: targets.get(sid, 0.0) - carried.get(sid, 0.0)
+                for sid in sorted(set(targets) | set(carried))
             }
+            positions.extend(
+                PositionRecord(
+                    rebalance_date=start,
+                    security_id=sid,
+                    pretrade_weight=carried.get(sid, 0.0),
+                    target_weight=targets[sid],
+                )
+                for sid in sorted(targets)
+            )
             turnover = sum(abs(delta) for delta in deltas.values())
             total_turnover += turnover
             entry_bars = {
@@ -191,25 +212,57 @@ class BacktestEngine:
                 fill = ProposedFill(
                     security_id=sid,
                     side="buy" if delta > 0.0 else "sell",
-                    quantity=abs(delta) / market.price,
-                    notional=abs(delta),
+                    quantity=abs(delta) * portfolio_nav / market.price,
+                    notional=abs(delta) * portfolio_nav,
                 )
-                costs += abs(delta) * self._cost_model.cost_bps(fill, market).total_bps / 1e4
+                breakdown = self._cost_model.cost_bps(fill, market)
+                fill_cost = abs(delta) * breakdown.total_bps / 1e4
+                costs += fill_cost
+                assert entry is not None
+                trades.append(
+                    TradeRecord(
+                        rebalance_date=start,
+                        trade_date=entry.event_time.as_datetime().date(),
+                        security_id=sid,
+                        side=fill.side,
+                        weight_delta=delta,
+                        portfolio_nav=portfolio_nav,
+                        notional=fill.notional,
+                        quantity=fill.quantity,
+                        price=market.price,
+                        adv=market.adv,
+                        participation_rate=(fill.quantity / market.adv if market.adv > 0 else 1.0),
+                        cost_bps=breakdown.total_bps,
+                        cost_per_nav=fill_cost,
+                    )
+                )
 
             gross = 0.0
-            for sid, weight in targets.items():
+            ending_values: dict[str, float] = {}
+            for sid, weight in sorted(targets.items()):
                 entry = entry_bars[sid]
                 exit_bar = self._first_bar_after(sid, end, required=False)
                 security_return = self._holding_return(sid, entry, exit_bar, end)
                 gross += weight * security_return
+                if exit_bar is not None:
+                    ending_values[sid] = weight * (1.0 + security_return)
             gross_returns.append(gross)
-            net_returns.append(gross - costs)
-            previous = targets
+            net = gross - costs
+            net_returns.append(net)
+            equity = 1.0 + net
+            if equity <= 0.0:
+                raise ValueError(f"portfolio equity is non-positive after period ending {end}")
+            portfolio_nav *= equity
+            carried = {
+                sid: value / equity for sid, value in ending_values.items() if value != 0.0
+            }
 
         folds = self._fold_results(strategy.walk_forward, net_returns)
         return self._gate.score(
             manifest=manifest,
             returns=net_returns,
+            positions=positions,
+            trades=trades,
             folds=folds,
             gross_return=self._compound(gross_returns),
             turnover=total_turnover,
@@ -325,6 +378,8 @@ class BacktestEngine:
     def _market_snapshot(self, sid: str, entry: Observation | None) -> MarketSnapshot:
         if entry is None or not isinstance(entry.payload, BarPayload):
             raise ValueError(f"no entry bar for {sid}")
+        if entry.payload.close <= 0.0:
+            raise ValueError(f"entry price must be positive for {sid}")
         entry_day = entry.event_time.as_datetime().date()
         rows = self._observations(
             "market.bar",

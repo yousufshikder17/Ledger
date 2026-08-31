@@ -168,6 +168,11 @@ async def test_yaml_and_precomputed_positions_share_one_simulator(tmp_path):
         store.close()
     assert len(yaml_result.returns) == 4
     assert yaml_result.returns == pytest.approx(external_result.returns)
+    assert yaml_result.positions == external_result.positions
+    assert yaml_result.trades == external_result.trades
+    assert len(yaml_result.positions) == 8
+    assert len(yaml_result.trades) > 2
+    assert yaml_result.positions[2].pretrade_weight != yaml_result.positions[2].target_weight
     assert yaml_result.scorecard.bias_guards.no_full_sample_stats is True
     assert external_result.scorecard.bias_guards.no_full_sample_stats is False
 
@@ -187,3 +192,16 @@ async def test_external_positions_cannot_bypass_pit_universe(tmp_path):
             )
     finally:
         store.close()
+
+
+@pytest.mark.asyncio
+async def test_default_cost_model_rejects_negative_parameters(tmp_path):
+    context = AdapterContext(
+        adapter_id="test",
+        run_id="run-test",
+        data_dir=tmp_path,
+        logger=logging.getLogger("test"),
+    )
+    costs = DefaultCostModelAdapter()
+    with pytest.raises(ValueError, match="non-negative"):
+        await costs.configure({"impact_k": -0.1}, context)

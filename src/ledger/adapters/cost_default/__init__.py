@@ -34,6 +34,8 @@ class DefaultCostModelAdapter(CostModelAdapter):
     async def configure(self, config: dict[str, Any], ctx: AdapterContext) -> None:
         self._commission_bps = float(config.get("commission_bps", 0.5))
         self._impact_k = float(config.get("impact_k", 0.1))
+        if self._commission_bps < 0.0 or self._impact_k < 0.0:
+            raise ValueError("commission_bps and impact_k must be non-negative")
 
     def cost_bps(self, fill: ProposedFill, mkt: MarketSnapshot) -> CostBreakdown:
         """Commission + half-spread + √-impact slippage, in bps (§6.4)."""

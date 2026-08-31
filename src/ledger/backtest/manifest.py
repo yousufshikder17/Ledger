@@ -30,6 +30,8 @@ class BacktestManifest:
     cost_model_id: str
     seed: int
     code_version: str
+    portfolio_nav: float = 1_000_000.0
+    cost_parameters: tuple[tuple[str, float], ...] = ()
     embargo_days: int = 1
     walk_forward: WalkForwardSpec | None = None
     #: Adapter ids that supplied observations to this run's snapshot.
