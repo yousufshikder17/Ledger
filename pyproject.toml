@@ -68,6 +68,7 @@ ledger = "ledger.cli:main"
 yahoo_finance = "ledger.adapters.yahoo_finance:YahooFinanceAdapter"
 fred = "ledger.adapters.fred:FredAdapter"
 universe_csv = "ledger.adapters.universe_csv:CsvUniverseAdapter"
+fundamentals_csv = "ledger.adapters.fundamentals_csv:CsvFundamentalsAdapter"
 cost_default = "ledger.adapters.cost_default:DefaultCostModelAdapter"
 parquet_panel = "ledger.adapters.parquet_panel:ParquetPanelExporter"
 # Sibling-project bridge: reads a local Stratum signal store (DuckDB+Parquet).

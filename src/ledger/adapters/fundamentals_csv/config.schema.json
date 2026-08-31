@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CsvFundamentalsAdapter config",
+  "type": "object",
+  "properties": {
+    "fundamentals_csv": {
+      "type": "string",
+      "description": "CSV with security, concept, value, unit, fiscal_period, period_end, knowledge_time, and period_type."
+    }
+  },
+  "required": ["fundamentals_csv"],
+  "additionalProperties": false
+}

@@ -20,7 +20,16 @@ ADAPTERS_DIR = Path(__file__).resolve().parent.parent / "src" / "ledger" / "adap
 
 
 @pytest.mark.parametrize(
-    "package", ["yahoo_finance", "fred", "universe_csv", "cost_default", "parquet_panel", "stratum"]
+    "package",
+    [
+        "yahoo_finance",
+        "fred",
+        "universe_csv",
+        "fundamentals_csv",
+        "cost_default",
+        "parquet_panel",
+        "stratum",
+    ],
 )
 def test_every_shipped_adapter_manifest_is_valid(package):
     manifest = load_manifest(ADAPTERS_DIR / package / "manifest.toml")
@@ -53,6 +62,14 @@ def test_reference_factors_load_and_declare_knowledge_time_selection():
         factor = load_factor(path)
         assert factor.pit.as_of_rule == "knowledge_time"
         assert factor.family in ("momentum", "value", "quality")
+
+
+def test_reference_value_uses_market_capitalization_not_share_price():
+    factor = load_factor(FACTOR_DIR / "value_book_to_price.yaml")
+    assert [value.get("concept") for value in factor.inputs] == [
+        "StockholdersEquity",
+        "MarketCapitalization",
+    ]
 
 
 @pytest.mark.parametrize(

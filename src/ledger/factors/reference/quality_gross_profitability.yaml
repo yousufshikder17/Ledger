@@ -4,7 +4,7 @@ factor:
   version: 0.1.0
   family: quality
   description: >
-    Gross profits over total assets, sector-neutralized and z-scored.
+    Gross profits over total assets, winsorized and z-scored.
     As-reported, knowledge_time-gated fundamentals only.
   author: "ledger:reference"
   baseline: value_book_to_price
@@ -24,7 +24,6 @@ transform:
   - op: ratio
   - op: winsorize
     limits: [0.01, 0.99]
-  - op: sector_neutralize
   - op: cross_sectional_zscore
 
 evaluation:

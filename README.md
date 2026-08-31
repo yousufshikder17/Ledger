@@ -53,7 +53,8 @@ marked as externally computed on the validity scorecard.
 The included ETF example exercises ingestion, snapshotting, backtesting, and
 reporting without requiring a fundamentals provider. It is a software
 demonstration over a fixed set of long-lived ETFs, not an investable claim or
-a reconstructed historical index.
+a reconstructed historical index. Its completed multi-year run is recorded in
+[the validation note](examples/etf_momentum/VALIDATION.md).
 
 ```powershell
 python -m pip install -e ".[yahoo]"
@@ -79,8 +80,15 @@ their conservative defaults.
 
 The three-factor `qmv_long_short` reference strategy still requires a genuine
 point-in-time fundamentals feed and historical constituent data including
-delisted names. Those datasets are intentionally not fabricated or bundled;
-provide them through adapters before treating QMV output as valid research.
+delisted names. Required concepts are `StockholdersEquity`,
+`MarketCapitalization`, `GrossProfit`, and `Assets`, each with report-period and
+knowledge timestamps. Ingest those facts with `fundamentals_csv`; its required
+columns are `security,concept,value,unit,fiscal_period,period_end,knowledge_time,`
+`period_type`. Use `instant` for balance-sheet values and `duration` for income-
+statement values. `knowledge_time` must be the filing publication or acceptance
+timestamp, not the date the file was downloaded. These datasets are
+intentionally not fabricated or bundled; provide them before treating QMV output
+as valid research.
 
 ## Optional Stratum integration
 
