@@ -3,7 +3,15 @@
   "title": "ParquetPanelExporter config",
   "type": "object",
   "properties": {
-    "output_dir": { "type": "string" }
+    "store_path": { "type": "string" },
+    "output_dir": { "type": "string" },
+    "allowed_license_tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "minItems": 1,
+      "uniqueItems": true
+    }
   },
+  "required": ["store_path", "output_dir", "allowed_license_tags"],
   "additionalProperties": false
 }

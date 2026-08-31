@@ -9,6 +9,7 @@ and tail metrics (max drawdown, time-under-water, VaR/CVaR) — so
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -28,8 +29,37 @@ class RiskAttribution:
 
 
 def attribute_risk(result: ScoredResult) -> RiskAttribution:
-    """MVP item 9. ``ScoredResult`` in, honest risk decomposition out."""
-    raise NotImplementedError(
-        "MVP item 9: component/marginal variance contributions, drawdown stats, "
-        "VaR/CVaR, capacity vs ADV"
+    """Return-series risk metrics; holdings-only metrics remain unavailable."""
+    returns = list(result.returns)
+    if not returns or any(not math.isfinite(value) for value in returns):
+        raise ValueError("risk attribution requires finite returns")
+    mean = sum(returns) / len(returns)
+    variance = (
+        sum((value - mean) ** 2 for value in returns) / (len(returns) - 1)
+        if len(returns) > 1
+        else 0.0
+    )
+    volatility = math.sqrt(variance * result.scorecard.sample.periods_per_year)
+
+    level = peak = 1.0
+    drawdown_max = 0.0
+    underwater = longest_underwater = 0
+    for value in returns:
+        level *= 1.0 + value
+        peak = max(peak, level)
+        drawdown = 1.0 - level / peak
+        drawdown_max = max(drawdown_max, drawdown)
+        underwater = underwater + 1 if drawdown > 0.0 else 0
+        longest_underwater = max(longest_underwater, underwater)
+
+    ordered = sorted(returns)
+    tail_count = max(1, math.ceil(len(ordered) * 0.05))
+    tail = ordered[:tail_count]
+    return RiskAttribution(
+        volatility_contributions={"strategy": volatility},
+        drawdown_max=drawdown_max,
+        time_under_water_days=longest_underwater,
+        var_95=max(0.0, -tail[-1]),
+        cvar_95=max(0.0, -sum(tail) / len(tail)),
+        capacity_notional=None,
     )
