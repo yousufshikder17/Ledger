@@ -21,6 +21,9 @@ pit:
   fundamentals_lag: report
 
 transform:
+  - op: trailing_total_return
+    lookback_sessions: 252
+    skip_sessions: 21
   - op: winsorize
     limits: [0.01, 0.99]
   - op: cross_sectional_zscore

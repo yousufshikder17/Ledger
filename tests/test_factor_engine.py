@@ -12,7 +12,12 @@ from ledger.factors.definition import load_factor
 from ledger.factors.engine import FactorEngine
 from ledger.guard.lookahead import IngestMode, LookaheadGuard
 from ledger.schema.observation import Observation
-from ledger.schema.payloads import BarPayload, FundamentalFactPayload, GenericPayload
+from ledger.schema.payloads import (
+    BarPayload,
+    CorporateActionPayload,
+    FundamentalFactPayload,
+    GenericPayload,
+)
 from ledger.schema.times import AsOf, EventTime, KnowledgeTime
 from ledger.store.duckdb_store import DuckDBDataStore
 
@@ -88,6 +93,24 @@ def sector_label(sid, sector):
         vintage_id="v1",
         license_tag="test-terms",
         payload=GenericPayload(kind="universe.sector", fields={"sector": sector}),
+    )
+
+
+def split(sid, day, ratio):
+    event = datetime(2026, day[0], day[1], tzinfo=UTC)
+    return Observation(
+        observation_id=f"split-{sid}-{day}",
+        data_type="market.corporate_action",
+        run_id="run-1",
+        source_id="test",
+        adapter_id="test",
+        security_id=sid,
+        native_entity=sid,
+        event_time=EventTime.at(event),
+        knowledge_time=KnowledgeTime.at(event),
+        vintage_id="v1",
+        license_tag="test-terms",
+        payload=CorporateActionPayload(action_type="split", ratio=ratio),
     )
 
 
@@ -260,3 +283,48 @@ transform: []
 """,
     )
     assert FactorEngine(store=store).exposures_at(factor, T) == []
+
+
+def test_trailing_total_return_handles_splits_and_skip_window(tmp_path):
+    store = DuckDBDataStore(tmp_path / "momentum.duckdb")
+    rows = [
+        bar("AAA", (1, 1), 100.0),
+        bar("AAA", (1, 2), 51.0),
+        bar("AAA", (1, 3), 52.0),
+        bar("AAA", (1, 4), 53.0),
+        split("AAA", (1, 2), 2.0),
+        bar("BBB", (1, 1), 100.0),
+        bar("BBB", (1, 2), 101.0),
+        bar("BBB", (1, 3), 102.0),
+        bar("BBB", (1, 4), 103.0),
+    ]
+    validated = [GUARD.validate(o, manifest=MANIFEST, mode=IngestMode.BACKFILL) for o in rows]
+    store.write(validated, run_id="run-1")
+    factor = write_factor_yaml(
+        tmp_path,
+        """
+factor:
+  id: trailing
+  version: 1
+  family: momentum
+inputs:
+  - market: market.bar
+  - market: market.corporate_action
+pit:
+  embargo: 0d
+transform:
+  - op: trailing_total_return
+    lookback_sessions: 2
+    skip_sessions: 1
+""",
+    )
+    try:
+        values = {
+            exposure.security_id: exposure.value
+            for exposure in FactorEngine(store=store).exposures_at(
+                factor, AsOf.at(datetime(2026, 1, 5, tzinfo=UTC))
+            )
+        }
+    finally:
+        store.close()
+    assert values == pytest.approx({"AAA": 0.04, "BBB": 0.02})

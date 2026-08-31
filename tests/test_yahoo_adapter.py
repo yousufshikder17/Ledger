@@ -38,6 +38,8 @@ def history():
             "Low": [99.0, 101.0],
             "Close": [102.0, 103.0],
             "Volume": [1_000_000, 1_100_000],
+            "Dividends": [0.0, 0.25],
+            "Stock Splits": [2.0, 0.0],
         },
         index=pd.to_datetime(["2024-01-02", "2024-01-03"]),
     )
@@ -58,6 +60,8 @@ def test_backfill_emits_unadjusted_daily_bars(monkeypatch):
     assert [row.observation_id for row in rows] == [
         "yahoo-AAPL-2024-01-02",
         "yahoo-AAPL-2024-01-03",
+        "yahoo-AAPL-2024-01-02-split",
+        "yahoo-AAPL-2024-01-03-dividend",
     ]
     assert rows[0].payload.close == 102.0
     assert rows[0].payload.adjustment_ref is None
@@ -68,7 +72,7 @@ def test_poll_does_not_repeat_the_same_daily_bar(monkeypatch):
     adapter = YahooFinanceAdapter()
     configure(adapter)
     monkeypatch.setattr(adapter, "_history", lambda ticker, start, end: history())
-    assert len(collect(adapter.poll())) == 2
+    assert len(collect(adapter.poll())) == 4
     assert collect(adapter.poll()) == []
 
 

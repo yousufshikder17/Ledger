@@ -22,8 +22,10 @@ from typing import Any
 
 from ledger.factors.definition import FactorDefinition
 from ledger.factors.transforms import apply_op, ols_residualize
+from ledger.schema.observation import Observation
 from ledger.schema.payloads import (
     BarPayload,
+    CorporateActionPayload,
     FundamentalFactPayload,
     GenericPayload,
     MacroSeriesPayload,
@@ -139,6 +141,57 @@ class FactorEngine:
                 labels[sid] = label
         return numeric, labels
 
+    def _trailing_total_returns(
+        self, *, as_of: AsOf, lookback_sessions: int, skip_sessions: int
+    ) -> dict[str, float]:
+        if lookback_sessions <= 0 or skip_sessions < 0:
+            raise ValueError("trailing return windows require lookback > 0 and skip >= 0")
+        bars: dict[str, list[Observation]] = {}
+        for observation in self._store.read(data_type="market.bar", as_of=as_of):
+            if isinstance(observation.payload, BarPayload):
+                sid = observation.security_id or observation.native_entity
+                bars.setdefault(sid, []).append(observation)
+        actions: dict[str, list[Observation]] = {}
+        for observation in self._store.read(
+            data_type="market.corporate_action", as_of=as_of
+        ):
+            if isinstance(observation.payload, CorporateActionPayload):
+                sid = observation.security_id or observation.native_entity
+                actions.setdefault(sid, []).append(observation)
+
+        needed = lookback_sessions + skip_sessions + 1
+        returns: dict[str, float] = {}
+        for sid, history in bars.items():
+            history.sort(key=lambda observation: observation.event_time.ns)
+            if len(history) < needed:
+                continue
+            start = history[-needed]
+            end = history[-(skip_sessions + 1)]
+            start_payload = start.payload
+            end_payload = end.payload
+            if not isinstance(start_payload, BarPayload) or not isinstance(
+                end_payload, BarPayload
+            ):
+                continue
+            if start_payload.close <= 0.0:
+                continue
+            shares = 1.0
+            cash = 0.0
+            for action in sorted(
+                actions.get(sid, ()), key=lambda observation: observation.event_time.ns
+            ):
+                if not start.event_time.ns < action.event_time.ns <= end.event_time.ns:
+                    continue
+                payload = action.payload
+                if not isinstance(payload, CorporateActionPayload):
+                    continue
+                if payload.action_type == "split" and payload.ratio is not None:
+                    shares *= payload.ratio
+                elif payload.action_type == "dividend" and payload.amount is not None:
+                    cash += shares * payload.amount
+            returns[sid] = (shares * end_payload.close + cash) / start_payload.close - 1.0
+        return returns
+
     # -- evaluation --------------------------------------------------------------
 
     def exposures_at(self, factor: FactorDefinition, t: AsOf) -> list[Exposure]:
@@ -149,9 +202,29 @@ class FactorEngine:
         transform pipeline within THIS cross-section only.
         """
         as_of = t.less_embargo(_embargo_delta(factor.pit.embargo))
-        columns: list[tuple[dict[str, float], dict[str, str]]] = [
-            self._read_input(spec, as_of) for spec in factor.inputs
-        ]
+        steps = list(factor.transform)
+        columns: list[tuple[dict[str, float], dict[str, str]]]
+        if steps and steps[0].op == "trailing_total_return":
+            if not factor.inputs or _data_type(factor.inputs[0]) != "market.bar":
+                raise ValueError("trailing_total_return requires market.bar as its first input")
+            params = steps.pop(0).params
+            columns = [
+                (
+                    self._trailing_total_returns(
+                        as_of=as_of,
+                        lookback_sessions=int(params.get("lookback_sessions", 252)),
+                        skip_sessions=int(params.get("skip_sessions", 0)),
+                    ),
+                    {},
+                )
+            ]
+            columns.extend(
+                self._read_input(spec, as_of)
+                for spec in factor.inputs[1:]
+                if _data_type(spec) != "market.corporate_action"
+            )
+        else:
+            columns = [self._read_input(spec, as_of) for spec in factor.inputs]
         if not columns:
             return []
 
@@ -175,7 +248,7 @@ class FactorEngine:
             sector_labels.update(labels)
         label_column = [sector_labels.get(sid, "") for sid in ordered]
 
-        for step in factor.transform:
+        for step in steps:
             op = step.op
             params = dict(step.params)
             if op == "ratio":
