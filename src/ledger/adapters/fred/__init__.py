@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from ledger.adapters.base import CapabilityManifest, MacroAdapter, TimeWindow
 from ledger.adapters.context import AdapterContext
@@ -68,7 +68,7 @@ class FredAdapter(MacroAdapter):
         api_key = self._ctx.secrets.get("fred_api_key") if self._ctx.secrets else None
         response = httpx.get(_API_URL, params={"file_type": "json", "api_key": api_key, **params})
         response.raise_for_status()
-        return response.json()
+        return cast(dict[str, Any], response.json())
 
     def _vintage_rows(
         self, series_id: str, realtime_start: str, realtime_end: str
@@ -180,7 +180,10 @@ class FredAdapter(MacroAdapter):
         honest default for backtests, spec §3.4); ``latest`` keeps the newest."""
         chosen: dict[tuple[str, str], tuple[str, Observation]] = {}
         async for observation in self._backfill_filtered(ids, window):
-            key = (observation.native_entity, observation.payload.reference_period)
+            payload = observation.payload
+            if not isinstance(payload, MacroSeriesPayload):
+                continue
+            key = (observation.native_entity, payload.reference_period)
             incumbent = chosen.get(key)
             if (
                 incumbent is None

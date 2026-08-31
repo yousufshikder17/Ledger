@@ -43,7 +43,7 @@ from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -51,7 +51,7 @@ from ledger._ids import new_id
 from ledger.adapters.base import Adapter, TimeWindow
 from ledger.adapters.context import AdapterContext, SecretsHandle
 from ledger.adapters.discovery import discover_adapters, load_adapter_manifest
-from ledger.adapters.manifest import ManifestError
+from ledger.adapters.manifest import AdapterManifest, ManifestError
 from ledger.guard.lookahead import IngestMode, LookaheadGuard
 from ledger.store.duckdb_store import DuckDBDataStore
 from ledger.store.interface import DataStore, WriteReceipt
@@ -155,11 +155,11 @@ def _manifest_for(
     *,
     name: str,
     manifests: Mapping[str, Any] | None,
-):
+) -> AdapterManifest:
     """Manifest lookup: explicit override first, then the adapter package's
     ``manifest.toml`` (loaded without importing adapter code, spec 3.1)."""
     if manifests is not None and name in manifests:
-        return manifests[name]
+        return cast(AdapterManifest, manifests[name])
     try:
         return load_adapter_manifest(cls.__module__)
     except (ManifestError, FileNotFoundError, ModuleNotFoundError) as exc:

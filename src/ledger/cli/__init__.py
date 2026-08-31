@@ -8,12 +8,17 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
+import tempfile
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 
 import typer
 
 from ledger.adapters.discovery import discover_adapters
 from ledger.run.ingest import load_ingest_config, run_ingest
+from ledger.schema.times import AsOf
+from ledger.store.duckdb_store import DuckDBDataStore
 
 app = typer.Typer(
     name="ledger",
@@ -80,11 +85,45 @@ def report(run_id: str = typer.Argument(...)) -> None:
     raise typer.Exit(1)
 
 
-@app.command()
-def snapshot(as_of: str = typer.Option(..., help="ISO date for the knowledge axis")) -> None:
+@app.command("snapshot")
+def snapshot_command(
+    as_of: str = typer.Option(..., help="ISO date or timezone-aware timestamp"),
+    store: Path = typer.Option(..., help="Ledger DuckDB store"),
+    target_dir: Path = typer.Option(
+        Path("artifacts/snapshots"), help="Content-addressed snapshot directory"
+    ),
+) -> None:
     """Materialize a content-addressed store snapshot at as_of."""
-    typer.echo(_NOT_IMPLEMENTED.format(item="1"))
-    raise typer.Exit(1)
+    try:
+        scope = _parse_as_of(as_of)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target_dir) as temporary:
+            work = Path(temporary) / "snapshot"
+            database = DuckDBDataStore(store)
+            try:
+                ref = database.snapshot(as_of=scope, target_dir=work)
+            finally:
+                database.close()
+            final = target_dir / ref.content_hash
+            if not final.exists():
+                shutil.move(str(work), final)
+        typer.echo(f"snapshot {ref.content_hash} -> {final}")
+    except Exception as exc:
+        typer.echo(f"snapshot failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+def _parse_as_of(value: str) -> AsOf:
+    try:
+        if "T" not in value and " " not in value:
+            parsed = datetime.combine(date.fromisoformat(value), time.max, tzinfo=UTC)
+        else:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError("timestamp must include a timezone")
+        return AsOf.at(parsed)
+    except ValueError as exc:
+        raise ValueError(f"invalid --as-of {value!r}: {exc}") from exc
 
 
 @app.command()

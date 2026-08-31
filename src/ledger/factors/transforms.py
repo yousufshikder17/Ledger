@@ -14,7 +14,7 @@ via the store — never a full panel.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 __all__ = [
@@ -179,7 +179,7 @@ def _solve(a: list[list[float]], b: list[float]) -> list[float]:
 #: YAML transform ops -> callables. Each entry operates on ONE cross-section;
 #: the dispatch exists so :mod:`ledger.factors.engine` applies declared steps
 #: without ever growing a whole-sample entry point.
-_OPS: dict[str, Any] = {
+_OPS: dict[str, Callable[..., list[Any]]] = {
     "winsorize": winsorize,
     "cross_sectional_zscore": cross_sectional_zscore,
     "demean": demean,

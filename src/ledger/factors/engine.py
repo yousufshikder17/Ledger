@@ -135,6 +135,7 @@ class FactorEngine:
             if value is not None:
                 numeric[sid] = value
             else:
+                assert label is not None
                 labels[sid] = label
         return numeric, labels
 
@@ -214,4 +215,3 @@ class FactorEngine:
             for g_i, _g in enumerate(groups[1:], start=1):
                 columns[g_i - 1].append(1.0 if index[label] == g_i else 0.0)
         return columns
-

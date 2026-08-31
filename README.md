@@ -4,11 +4,12 @@ Ledger is a pre-alpha quantitative research workbench focused on point-in-time
 data handling and explicit validity reporting.
 
 The repository currently implements the observation schema, point-in-time
-store, lookahead guard, declarative factor and strategy definitions, and
-validity calculations including probabilistic and deflated Sharpe ratios,
-multiple-testing corrections, and walk-forward consistency. The ingestion
-runners, several provider adapters, simulation loop, attribution, and most CLI
-commands remain incomplete.
+store, lookahead guard, FRED and unadjusted Yahoo daily-bar ingestion,
+point-in-time CSV universes and entity mappings, declarative factors and
+strategies, Parquet panel export, return/factor attribution, and validity
+calculations including probabilistic and deflated Sharpe ratios,
+multiple-testing corrections, and walk-forward consistency. The simulation
+loop and its dependent CLI commands remain incomplete.
 
 ## Implemented safeguards
 
@@ -39,9 +40,10 @@ pytest
 This project is not currently published to PyPI. The distribution name is
 provisional; install it from the checked-out repository as shown above.
 
-The `ledger` CLI is a scaffold. `ledger adapters` can list installed adapter
-entry points, while the pipeline commands currently exit with a not-implemented
-message.
+The `ledger` CLI can list adapters, ingest configured sources, and materialize
+content-addressed snapshots. Backtest, score, attribution, and report commands
+remain unavailable until the simulation and result-persistence contracts are
+completed.
 
 ## Optional Stratum integration
 
@@ -65,7 +67,7 @@ src/ledger/
   resolver/     point-in-time entity resolution
   factors/      declarative YAML factors + PIT-safe cross-sectional transforms
   strategy/     declarative strategies (walk-forward is the default)
-  backtest/     engine scaffold, walk-forward splitter, manifest, scored result
+  backtest/     simulation contract, walk-forward splitter, manifest, scored result
   validity/     PSR/DSR (Bailey–LdP 2014), Bonferroni/BHY, trials ledger,
                 walk-forward consistency, scorecard, gate
   attribution/  factor decomposition + risk attribution
