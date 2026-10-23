@@ -114,4 +114,6 @@ mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The repo root, so `from tests.test_store import ...` resolves under a bare `pytest` (as CI runs it), not only `python -m pytest`.
+pythonpath = ["."]
 asyncio_mode = "auto"
